@@ -1,14 +1,13 @@
 name: Release
 
 on:
-  push:
-    tags:
-      - 'v*'
+  workflow_dispatch:
 
 jobs:
   gate-on-ci:
     name: Gate release on CI success for this tag commit
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     permissions:
       actions: read
       contents: read
@@ -86,6 +85,7 @@ jobs:
     needs: gate-on-ci
     name: Build and create GitHub release
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     permissions:
       contents: write
     steps:
