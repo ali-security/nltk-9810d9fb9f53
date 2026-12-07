@@ -346,9 +346,17 @@ class TestPerceptronSaveSquat:
         t.classes = {"NN", "DT"}
         return t
 
-    def test_benign_save_is_private_and_roundtrips(self):
-        base = tempfile.mkdtemp()
-        loc = os.path.join(base, "model_dir")
+    # Each case is staged inside a registered pathsec data root (the
+    # ``restricted_sandbox`` conftest fixture) rather than a bare
+    # ``tempfile.mkdtemp()``: the save destination is now bounded to the data
+    # roots, and on Linux the shared ``/tmp`` is not one, so an unregistered
+    # temp path would be refused before the squat checks are even reached.
+
+    def test_benign_save_is_private_and_roundtrips(self, restricted_sandbox):
+        from nltk.data import FileSystemPathPointer
+        from nltk.tag.perceptron import PerceptronTagger
+
+        loc = os.path.join(restricted_sandbox, "model_dir")
         t = self._tagger()
         t.save_to_json(lang="eng", loc=loc)
         files = os.listdir(loc)
@@ -356,12 +364,18 @@ class TestPerceptronSaveSquat:
         for f in files:
             # written model must not be group-/world-readable (CWE-377/378)
             assert (os.stat(os.path.join(loc, f)).st_mode & 0o077) == 0
+        # A real load round trip reads the weights/tagdict back unchanged.
+        back = PerceptronTagger(load=False)
+        back.load_from_json(lang="eng", loc=FileSystemPathPointer(loc))
+        assert back.model.weights == {"feat": {"NN": 1.0}}
+        assert back.tagdict == {"the": "DT"}
 
-    def test_symlinked_save_location_is_refused(self):
-        # The default save dir is a guessable name in a shared temp dir; a local
-        # attacker who pre-plants a symlink there must not capture/redirect the
-        # model write.
-        base = tempfile.mkdtemp()
+    def test_symlinked_save_location_is_refused(self, restricted_sandbox):
+        # A local attacker who pre-plants a symlink at the save dir must not
+        # capture/redirect the model write. Both the squat and its target live
+        # inside the data root, so it is the atomic O_NOFOLLOW open that refuses,
+        # not the containment check incidentally rejecting a temp path.
+        base = restricted_sandbox
         victim = os.path.join(base, "attacker_dir")
         os.makedirs(victim)
         squat = os.path.join(base, "squat")
@@ -370,10 +384,10 @@ class TestPerceptronSaveSquat:
             self._tagger().save_to_json(lang="eng", loc=squat)
         assert not os.listdir(victim), "write leaked through the symlink"
 
-    def test_world_writable_save_location_is_refused(self):
+    def test_world_writable_save_location_is_refused(self, restricted_sandbox):
         # A pre-existing real dir at the guessable name that is world-writable
         # (an attacker could drop files in it / read the model back) is refused.
-        base = tempfile.mkdtemp()
+        base = restricted_sandbox
         loc = os.path.join(base, "shared")
         os.makedirs(loc)
         os.chmod(loc, 0o777)
